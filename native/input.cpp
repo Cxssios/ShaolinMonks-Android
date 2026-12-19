@@ -2,6 +2,7 @@
 // the main thread's event loop (Android's input reaches SDL there), and port 0 also takes the touch controls. The
 // CONTROLLER page's bindings (common/pad_binds.h) go over SDL's mapping.
 #include "core/input.h"
+#include "netplay.h"
 
 #include <jni.h>
 
@@ -424,7 +425,8 @@ Pad Poll(int port) {
     if (p.buttons || analog || pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry)) touch::PadUsed();
     touch::Apply(port, p);
     if (app::kGame.pad) app::kGame.pad(port, p);
-    return p;
+    p = netplay::Apply(port, p);
+  return p;
 }
 
 // the motors run until set again
