@@ -12,6 +12,7 @@ namespace netplay {
 namespace {
 struct Packet {
   uint32_t magic = 0x4E504C59;
+  uint32_t frame = 0;
   uint16_t buttons = 0;
   uint8_t analog[8] = {};
   int16_t lx=0, ly=0, rx=0, ry=0;
