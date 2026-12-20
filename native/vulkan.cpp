@@ -1,4 +1,3 @@
-#include "netplay.h"
 // The title's Direct3D 8 calls drawn with Vulkan 1.1, dynamic rendering and a timeline semaphore. The SDK's
 // translated shaders are HLSL, which glslang turns into SPIR-V (vk_shader.cpp).
 #include <vulkan/vulkan.h>
@@ -3367,7 +3366,6 @@ void VulkanBackend::SavePipelineCache() {
 }
 
 void VulkanBackend::Present(const Surface& front) {
-  netplay::Frame();
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (ramp_dirty_) UploadGammaRamp();

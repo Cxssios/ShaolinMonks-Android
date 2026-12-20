@@ -103,6 +103,7 @@ void Frame() {
 input::Pad Apply(int port, input::Pad local) {
   if (!g_started.exchange(true)) Start();
   if (g_mode == 0) return local;
+  if (port > 1) { input::Pad empty{}; return empty; }
   std::lock_guard<std::mutex> apply_lock(g_apply_mu);
   uint32_t frame = g_frame.load();
   int local_port = (g_mode == 2) ? 1 : 0;

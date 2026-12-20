@@ -1,3 +1,4 @@
+#include "netplay.h"
 // the options panel on F10
 #include <algorithm>
 #include <atomic>
@@ -997,6 +998,7 @@ void PaceAt(uint32_t cap) {
 }  // namespace
 
 void PaceFrame() {
+    netplay::Frame();
     if (Get().fps_cap != kFpsCapRefresh) {
         Pace();
         return;
