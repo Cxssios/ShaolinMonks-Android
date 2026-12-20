@@ -423,7 +423,7 @@ Pad Poll(int port) {
     if (port == 0) MergeLoose(p, binds);
     bool analog = std::any_of(std::begin(p.analog), std::end(p.analog), [](uint8_t a) { return a > 0x20; });
     if (p.buttons || analog || pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry)) touch::PadUsed();
-    touch::Apply(port, p);
+    touch::Apply(netplay::Active() ? 0 : port, p);
     if (app::kGame.pad) app::kGame.pad(port, p);
     p = netplay::Apply(port, p);
   return p;

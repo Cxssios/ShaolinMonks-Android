@@ -1,6 +1,7 @@
 #include "netplay.h"
 #include <arpa/inet.h>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,11 @@ bool g_have_peer = false;
 std::mutex g_mu;
 input::Pad g_remote{};
 std::atomic<bool> g_started{false};
+std::atomic<uint32_t> g_frame{0};
+std::atomic<uint32_t> g_remote_frame{0};
+std::atomic<long long> g_skip_until{0};
+std::atomic<long long> g_last_send{0};
+std::atomic<uint32_t> g_last_sent_frame{0xFFFFFFFF};
 void RecvLoop() {
   Packet pkt;
   while (true) {
@@ -29,6 +35,7 @@ void RecvLoop() {
     if (n != (ssize_t)sizeof(pkt) || pkt.magic != 0x4E504C59) continue;
     std::lock_guard<std::mutex> lock(g_mu);
     g_peer = from; g_have_peer = true;
+    if (pkt.frame > g_remote_frame.load()) g_remote_frame.store(pkt.frame);
     g_remote.connected = true;
     g_remote.buttons = pkt.buttons;
     memcpy(g_remote.analog, pkt.analog, 8);
@@ -70,19 +77,42 @@ void Start() {
   std::thread(RecvLoop).detach();
 }
 } // namespace
+int LocalPort() {
+  if (!g_started.exchange(true)) Start();
+  return (g_mode == 2) ? 1 : 0;
+}
+bool Active() {
+  if (!g_started.exchange(true)) Start();
+  return g_mode != 0;
+}
+void Frame() {
+  if (!g_started.exchange(true)) Start();
+  if (g_mode != 0) g_frame.fetch_add(1);
+}
 input::Pad Apply(int port, input::Pad local) {
   if (!g_started.exchange(true)) Start();
-  if (!g_mode) return local;
-  int local_port = (g_mode == 1) ? 0 : 1;
-  if (port == local_port) {
-    Packet pkt; pkt.buttons = local.buttons;
+  if (g_mode == 0) return local;
+  auto now = []{ return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  uint32_t frame = g_frame.load();
+  if (g_last_sent_frame.load() != frame || now() - g_last_send.load() > 50) {
+    Packet pkt; pkt.buttons = local.buttons; pkt.frame = frame;
     memcpy(pkt.analog, local.analog, 8);
     pkt.lx=local.lx; pkt.ly=local.ly;
     pkt.rx=local.rx; pkt.ry=local.ry;
     std::lock_guard<std::mutex> lock(g_mu);
-    if (g_have_peer)
+    if (g_have_peer) {
       sendto(g_sock,&pkt,sizeof(pkt),0,(sockaddr*)&g_peer,sizeof(g_peer));
-    return local;
+      g_last_sent_frame.store(frame); g_last_send.store(now());
+    }
+  }
+  int local_port = (g_mode == 2) ? 1 : 0;
+  if (port == local_port) return local;
+  if (now() >= g_skip_until.load()) {
+    long long deadline = now() + 1500;
+    while (g_remote_frame.load() < frame && now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (g_remote_frame.load() < frame) g_skip_until.store(now() + 500);
   }
   std::lock_guard<std::mutex> lock(g_mu);
   return g_remote;
