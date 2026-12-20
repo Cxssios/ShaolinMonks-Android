@@ -14,6 +14,7 @@ struct Packet {
   uint32_t magic = 0x4E504C59;
   uint32_t frame = 0;
   uint16_t buttons = 0;
+  uint16_t flags = 0;
   uint8_t analog[8] = {};
   int16_t lx=0, ly=0, rx=0, ry=0;
 };
@@ -35,7 +36,8 @@ void RecvLoop() {
     ssize_t n = recvfrom(g_sock,&pkt,sizeof(pkt),0,(sockaddr*)&from,&len);
     if (n != (ssize_t)sizeof(pkt) || pkt.magic != 0x4E504C59) continue;
     std::lock_guard<std::mutex> lock(g_mu);
-    g_peer = from; g_have_peer = true;
+    if (!g_have_peer && g_mode == 2 && pkt.frame >= kDelay) g_frame.store(pkt.frame - kDelay);
+      g_peer = from; g_have_peer = true;
     if (pkt.frame > g_remote_frame.load()) g_remote_frame.store(pkt.frame);
     g_remote.connected = true;
     g_remote.buttons = pkt.buttons;
@@ -73,7 +75,7 @@ void Start() {
     g_peer.sin_family = AF_INET;
     g_peer.sin_port = htons(port);
     inet_pton(AF_INET, ip, &g_peer.sin_addr);
-    g_have_peer = true;
+    
   }
   std::thread(RecvLoop).detach();
 }
@@ -93,29 +95,50 @@ void Frame() {
 input::Pad Apply(int port, input::Pad local) {
   if (!g_started.exchange(true)) Start();
   if (g_mode == 0) return local;
-  auto now = []{ return std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now().time_since_epoch()).count(); };
   uint32_t frame = g_frame.load();
-  if (g_last_sent_frame.load() != frame || now() - g_last_send.load() > 50) {
-    Packet pkt; pkt.buttons = local.buttons; pkt.frame = frame;
-    memcpy(pkt.analog, local.analog, 8);
-    pkt.lx=local.lx; pkt.ly=local.ly;
-    pkt.rx=local.rx; pkt.ry=local.ry;
-    std::lock_guard<std::mutex> lock(g_mu);
-    if (g_have_peer) {
-      sendto(g_sock,&pkt,sizeof(pkt),0,(sockaddr*)&g_peer,sizeof(g_peer));
-      g_last_sent_frame.store(frame); g_last_send.store(now());
-    }
-  }
   int local_port = (g_mode == 2) ? 1 : 0;
-  if (port == local_port) return local;
-  if (now() >= g_skip_until.load()) {
-    long long deadline = now() + 1500;
-    while (g_remote_frame.load() < frame && now() < deadline)
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    if (g_remote_frame.load() < frame) g_skip_until.store(now() + 500);
+  auto send_all = [&]{
+    for (int i = 7; i >= 0; i--) {
+      uint32_t f = frame + kDelay - i;
+      Packet pkt; Slot sl;
+      { std::lock_guard<std::mutex> lock(g_mu); sl = g_local_buf[f & 511]; }
+      if (sl.frame != f) continue;
+      pkt.frame = f; pkt.buttons = sl.pad.buttons; pkt.flags = sl.flags;
+      memcpy(pkt.analog, sl.pad.analog, 8);
+      pkt.lx=sl.pad.lx; pkt.ly=sl.pad.ly; pkt.rx=sl.pad.rx; pkt.ry=sl.pad.ry;
+      std::lock_guard<std::mutex> lock(g_mu);
+      if (g_mode == 2 || g_have_peer)
+        sendto(g_sock,&pkt,sizeof(pkt),0,(sockaddr*)&g_peer,sizeof(g_peer));
+    }
+  };
+  if (port == 0) {
+    g_physical = local;
+    if (g_mode == 1 && (local.buttons & 0xC000) == 0xC000) g_unlocked = true;
+    uint32_t f = frame + kDelay;
+    std::lock_guard<std::mutex> lock(g_mu);
+    Slot &sl = g_local_buf[f & 511];
+    if (sl.frame != f) { sl.frame = f; sl.pad = g_physical; sl.flags = g_unlocked ? 1 : 0; }
   }
-  std::lock_guard<std::mutex> lock(g_mu);
-  return g_remote;
+  if (port == 0) send_all();
+  int tick = 0;
+  while (!g_have_peer) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (port == 0 && ++tick % 20 == 0) send_all();
+  }
+  input::Pad empty{}; empty.connected = true;
+  if (frame < kDelay) return empty;
+  Slot remote_sl, local_sl;
+  tick = 0;
+  while (true) {
+    { std::lock_guard<std::mutex> lock(g_mu);
+      remote_sl = g_remote_buf[frame & 511];
+      local_sl = g_local_buf[frame & 511]; }
+    if (remote_sl.frame == frame && local_sl.frame == frame) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (port == 0 && ++tick % 50 == 0) send_all();
+  }
+  Slot host_sl = (g_mode == 1) ? local_sl : remote_sl;
+  if (port == 1 && !(host_sl.flags & 1)) return empty;
+  return (port == local_port) ? local_sl.pad : remote_sl.pad;
 }
 } // namespace netplay
