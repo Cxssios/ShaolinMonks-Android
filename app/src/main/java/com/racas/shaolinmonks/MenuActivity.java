@@ -83,7 +83,7 @@ public class MenuActivity extends Activity {
         l.addView(status);
 
         Button host = btn("Crear partida (jugador 1)");
-        host.setOnClickListener(v -> play("host 0.0.0.0 7777"));
+        host.setOnClickListener(v -> play("mode=host\nport=7777"));
         l.addView(host);
 
         ip = new EditText(this);
@@ -97,7 +97,7 @@ public class MenuActivity extends Activity {
         guest.setOnClickListener(v -> {
             String t = ip.getText().toString().trim();
             if (t.isEmpty()) { status.setText("Escribe la IP primero"); return; }
-            play("guest " + t + " 7777");
+            play("mode=guest\nip=" + t + "\nport=7777");
         });
         l.addView(guest);
 
